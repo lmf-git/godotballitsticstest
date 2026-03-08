@@ -10,6 +10,7 @@ var _hud:             CanvasLayer
 var _bullets:         Node3D
 var _targets:         Array = []
 var _target_markers:  Node
+var _wind_flags:      Array = []   # [{yaw: Node3D, tilt: Node3D}, …]
 
 # ── target layout ─────────────────────────────────────────────
 const TARGET_RANGES := [100.0, 200.0, 300.0, 500.0, 800.0, 1000.0]
@@ -27,6 +28,10 @@ func _ready() -> void:
 	_setup_hud()
 	_setup_player()
 	_setup_target_markers()
+	_setup_wind_flags()
+
+func _process(_delta: float) -> void:
+	_update_wind_flags()
 
 # ═══════════════════════════════════════════════════════════════
 # ENVIRONMENT
@@ -227,3 +232,95 @@ func _setup_target_markers() -> void:
 	_target_markers.camera        = _player.camera
 	_target_markers.targets       = _targets
 	_target_markers.scope_overlay = _scope
+
+# ═══════════════════════════════════════════════════════════════
+# WIND FLAGS
+# ═══════════════════════════════════════════════════════════════
+func _setup_wind_flags() -> void:
+	# Six flags alternating sides of the range between target positions.
+	# X = ±12 m keeps them clear of targets (which are at ±4–7 m).
+	var placements: Array[Vector3] = [
+		Vector3(-12.0, 0.0, -150.0),
+		Vector3( 12.0, 0.0, -260.0),
+		Vector3(-12.0, 0.0, -420.0),
+		Vector3( 12.0, 0.0, -640.0),
+		Vector3(-12.0, 0.0, -790.0),
+		Vector3( 12.0, 0.0, -940.0),
+	]
+	for p in placements:
+		_wind_flags.append(_make_wind_flag(p))
+
+func _make_wind_flag(base_pos: Vector3) -> Dictionary:
+	var root := Node3D.new()
+	add_child(root)
+	root.position = base_pos
+
+	# ── pole ──────────────────────────────────────────────────
+	var pole_mi  := MeshInstance3D.new()
+	var pole_msh := CylinderMesh.new()
+	pole_msh.top_radius    = 0.020
+	pole_msh.bottom_radius = 0.026
+	pole_msh.height        = 3.0
+	pole_mi.mesh           = pole_msh
+	var pole_mat           := StandardMaterial3D.new()
+	pole_mat.albedo_color  = Color(0.70, 0.70, 0.72)
+	pole_mat.metallic      = 0.80
+	pole_mat.roughness     = 0.25
+	pole_mi.material_override = pole_mat
+	root.add_child(pole_mi)
+	pole_mi.position.y = 1.5
+
+	# ── finial ball at tip ─────────────────────────────────────
+	var ball_mi  := MeshInstance3D.new()
+	var ball_msh := SphereMesh.new()
+	ball_msh.radius = 0.036
+	ball_msh.height = 0.072
+	ball_mi.mesh    = ball_msh
+	ball_mi.material_override = pole_mat
+	root.add_child(ball_mi)
+	ball_mi.position.y = 3.04
+
+	# ── yaw pivot — sits at pole top, rotates with wind direction ──
+	var yaw_piv := Node3D.new()
+	root.add_child(yaw_piv)
+	yaw_piv.position.y = 3.0
+
+	# ── tilt pivot — child of yaw, droop angle from wind speed ────
+	var tilt_piv := Node3D.new()
+	yaw_piv.add_child(tilt_piv)
+
+	# ── flag mesh — extends along local +X from the hoist edge ────
+	# BoxMesh: 0.85 m long × 0.38 m tall × thin.
+	# Positioned so its left (hoist) edge is exactly at the pivot.
+	var flag_mi  := MeshInstance3D.new()
+	var flag_msh := BoxMesh.new()
+	flag_msh.size = Vector3(0.85, 0.38, 0.012)
+	flag_mi.mesh  = flag_msh
+	var flag_mat  := StandardMaterial3D.new()
+	flag_mat.albedo_color = Color(0.92, 0.28, 0.06)   # vivid orange-red
+	flag_mat.roughness    = 0.88
+	flag_mat.cull_mode    = BaseMaterial3D.CULL_DISABLED
+	flag_mi.material_override = flag_mat
+	tilt_piv.add_child(flag_mi)
+	flag_mi.position = Vector3(0.425, 0.0, 0.0)   # centre; hoist edge at x = 0
+
+	return {"yaw": yaw_piv, "tilt": tilt_piv}
+
+func _update_wind_flags() -> void:
+	if _wind_system == null or _wind_flags.is_empty():
+		return
+	var wv: Vector3  = _wind_system.wind_vector
+	var speed: float = Vector3(wv.x, 0.0, wv.z).length()
+
+	# Yaw: flag points downwind.
+	# atan2(-wz, wx) maps the horizontal wind vector → rotation.y so that
+	# the yaw pivot's local +X equals the wind direction.
+	var yaw: float  = atan2(-wv.z, wv.x)
+
+	# Tilt: 0 m/s → flag hangs straight down (−90°).
+	#        ≥12 m/s → flag fully horizontal (0°).
+	var tilt: float = lerpf(-PI * 0.5, 0.0, clampf(speed / 12.0, 0.0, 1.0))
+
+	for f: Dictionary in _wind_flags:
+		(f.yaw  as Node3D).rotation.y = yaw
+		(f.tilt as Node3D).rotation.z = tilt
