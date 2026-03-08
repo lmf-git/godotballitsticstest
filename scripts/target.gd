@@ -47,7 +47,7 @@ func _build() -> void:
 	pole_mat.albedo_color = Color(0.3, 0.28, 0.25)
 	pole_mi.material_override = pole_mat
 	add_child(pole_mi)
-	pole_mi.position.y = 0.75
+	pole_mi.position = Vector3(0.0, 0.75, -0.04)   # behind disc back face
 
 	var pole_col := CollisionShape3D.new()
 	var pole_cyl := CylinderShape3D.new()
@@ -55,7 +55,7 @@ func _build() -> void:
 	pole_cyl.height = 1.5
 	pole_col.shape  = pole_cyl
 	add_child(pole_col)
-	pole_col.position.y = 0.75
+	pole_col.position = Vector3(0.0, 0.75, -0.04)
 
 	# ── zone discs (back → front: zone 7 at z=0, X at z=0.016) ──
 	# Each inner zone is a smaller disc placed slightly in front of the outer one,
