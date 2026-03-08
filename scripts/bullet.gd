@@ -32,7 +32,10 @@ var _trail_mi: MeshInstance3D = null    # lives in scene root, updated live
 var _trail_im: ImmediateMesh  = null
 
 # ── transonic ─────────────────────────────────────────────────
-var _prev_mach: float = 999.0
+var _prev_mach: float        = 999.0
+var _trans_dv_per_step: Vector3 = Vector3.ZERO  # perturbation spread over time
+var _trans_steps_left:  int     = 0
+const TRANS_SPREAD_STEPS := 60   # substeps over which instability is applied (~0.25 s)
 
 # ──────────────────────────────────────────────────────────────
 func _ready() -> void:
@@ -107,10 +110,16 @@ func _physics_process(delta: float) -> void:
 		var new_pos: Vector3 = result[0]
 		var new_vel: Vector3 = result[1]
 
-		# transonic instability (one-time on supersonic→subsonic crossing)
+		# transonic instability — spread perturbation over TRANS_SPREAD_STEPS substeps
+		# so it deflects the bullet gradually rather than jolting in one frame.
 		var mach := new_vel.length() / Ballistics.speed_of_sound(temp_c)
 		if mach < 1.25 and _prev_mach >= 1.25:
-			new_vel += Ballistics.transonic_perturb(new_vel, bc_g7, temp_c)
+			var total_dv := Ballistics.transonic_perturb(new_vel, bc_g7, temp_c)
+			_trans_dv_per_step = total_dv / float(TRANS_SPREAD_STEPS)
+			_trans_steps_left  = TRANS_SPREAD_STEPS
+		if _trans_steps_left > 0:
+			new_vel          += _trans_dv_per_step
+			_trans_steps_left -= 1
 		_prev_mach = mach
 
 		# raycast
@@ -142,7 +151,9 @@ func _physics_process(delta: float) -> void:
 				_redraw_trail()
 
 		if velocity.length_squared() > 1.0:
-			look_at(global_position + velocity.normalized(), Vector3.UP)
+			var fwd     := velocity.normalized()
+			var up_vec  := Vector3.FORWARD if absf(fwd.dot(Vector3.UP)) > 0.95 else Vector3.UP
+			look_at(global_position + fwd, up_vec)
 
 	if tof > MAX_TOF or global_position.distance_to(origin) > MAX_RANGE:
 		if draw_trail:

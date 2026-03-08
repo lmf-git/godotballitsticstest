@@ -62,9 +62,16 @@ func _build_ui() -> void:
 	_shot_panel.add_child(_shot_label)
 	_shot_panel.hide()
 
-	# anchor shot panel to top-right
-	_shot_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_shot_panel.position = Vector2(-340, 20)
+	# anchor shot panel to top-right using explicit anchor + offset properties
+	# (set_anchors_preset alone is unreliable for CanvasLayer direct children)
+	_shot_panel.anchor_left   = 1.0
+	_shot_panel.anchor_top    = 0.0
+	_shot_panel.anchor_right  = 1.0
+	_shot_panel.anchor_bottom = 0.0
+	_shot_panel.offset_left   = -360
+	_shot_panel.offset_top    = 20
+	_shot_panel.offset_right  = -20
+	_shot_panel.offset_bottom = 400
 
 	# ── controls legend (bottom-left) ─────────────────────────
 	var legend := Label.new()
@@ -113,6 +120,7 @@ func _update_main_label() -> void:
 	var wind_str  := "—"
 	var rho_str   := "—"
 	var lat_str   := "—"
+	var total_score: int = 0
 
 	if player and player.has_method("get_ballistics_state"):
 		var s      = player.get_ballistics_state()
@@ -121,6 +129,7 @@ func _update_main_label() -> void:
 		bc         = s.get("bc_g7", 0.0)
 		lat_str    = "%.1f°" % s.get("latitude_deg", 0.0)
 		rho_str    = "%.4f kg/m³" % s.get("rho", 0.0)
+		total_score = s.get("total_score", 0) as int
 
 	if scope_overlay:
 		zoom_str = "%dx" % int(scope_overlay.current_zoom)
@@ -138,13 +147,24 @@ func _update_main_label() -> void:
 		+ "[color=#cccccc]Turrets:[/color] [color=yellow]%s[/color]\n" % elev_str
 		+ "[color=#cccccc]Air:[/color] [color=white]%s[/color]\n" % rho_str
 		+ "[color=#cccccc]Latitude:[/color] [color=white]%s[/color]\n" % lat_str
-		+ "[color=#88ccff]%s[/color]" % wind_str
+		+ "[color=#88ccff]%s[/color]\n" % wind_str
+		+ ("[color=#ffd700][b]SCORE: %d[/b][/color]" % total_score if total_score > 0 else "")
 	)
 
 func show_shot_result(data: Dictionary) -> void:
 	last_shot = data
 	_shot_panel.show()
 	_shot_label.text = ""
+
+	if data.has("zone"):
+		var zone: String = data["zone"]
+		var zone_col: String = "#ffd700" if zone == "X" else ("#ff8800" if data.get("zone_pts", 0) >= 10 else "#ffffff")
+		_shot_label.append_text(
+			"[color=%s][b]  ZONE %s  ×%d rng = %d pts[/b][/color]\n" % [
+				zone_col, zone, data.get("range_mult", 1), data.get("score", 0)
+			]
+		)
+
 	_shot_label.append_text(
 		"[color=#ffdd88][b]── SHOT DATA ──[/b][/color]\n"
 		+ "[color=#cccccc]Range:[/color] [color=white]%.0f m  (%.0f yd)[/color]\n" % [

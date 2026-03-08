@@ -5,6 +5,7 @@ extends CanvasLayer
 var camera:        Camera3D = null
 var targets:       Array   = []      # array of target StaticBody3D nodes
 var scope_overlay: Node    = null    # hide markers while aiming
+var player:        Node    = null    # hide markers during bullet-time spectator cam
 
 var _ctrl: Control
 
@@ -22,9 +23,10 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	if camera:
-		var aiming: bool = scope_overlay != null and bool(scope_overlay.get("is_aiming"))
-		visible = not aiming          # hide entire CanvasLayer while aiming
-		if not aiming:
+		var aiming: bool       = scope_overlay != null and bool(scope_overlay.get("is_aiming"))
+		var bullet_time: bool  = player != null and bool(player.get("bullet_time_active"))
+		visible = not aiming and not bullet_time
+		if visible:
 			_ctrl.queue_redraw()
 
 func _draw_markers() -> void:

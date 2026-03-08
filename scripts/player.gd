@@ -41,6 +41,9 @@ var _pitch: float = 0.0
 # ── trail toggle ──────────────────────────────────────────────
 var show_trails: bool = true
 
+# ── scoring ───────────────────────────────────────────────────
+var total_score: int = 0
+
 # ── bullet time ───────────────────────────────────────────────
 var bullet_time_active: bool = false
 var _tracked_bullet: Node    = null   # most recently fired bullet
@@ -78,13 +81,13 @@ func _ready() -> void:
 
 	# Scope SubViewport — renders zoomed view onto disc inside rifle scope tube
 	var scope_vp := SubViewport.new()
-	scope_vp.size = Vector2i(512, 512)
+	scope_vp.size = Vector2i(1024, 1024)
 	scope_vp.own_world_3d = false
 	scope_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(scope_vp)   # child of player, not scene root (avoids busy-tree error)
 
 	_scope_cam = Camera3D.new()
-	_scope_cam.fov       = 7.6875  # 8× default (61.5 / 8)
+	_scope_cam.fov       = 3.844   # 16× default (61.5 / 16)
 	_scope_cam.far       = 3000.0
 	_scope_cam.near      = 0.05
 	_scope_cam.cull_mask = _scope_cam.cull_mask &~ 2   # exclude layer 2 (rifle model)
@@ -93,7 +96,7 @@ func _ready() -> void:
 	# Reticle drawn directly in SubViewport (no CanvasLayer intermediary — CanvasLayer
 	# does not pass its size to children, causing get_rect().size → (0,0) and blank draw).
 	_scope_reticle_ctrl = Control.new()
-	_scope_reticle_ctrl.size         = Vector2(512, 512)
+	_scope_reticle_ctrl.size         = Vector2(1024, 1024)
 	_scope_reticle_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_scope_reticle_ctrl.draw.connect(_draw_scope_reticle.bind(_scope_reticle_ctrl))
 	scope_vp.add_child(_scope_reticle_ctrl)
@@ -153,6 +156,8 @@ func _process(_delta: float) -> void:
 		_scope_cam.global_transform = camera.global_transform
 		if _scope_reticle_ctrl:
 			_scope_reticle_ctrl.queue_redraw()
+		if _rifle and scope_overlay:
+			_rifle.set_digital_zoom(scope_overlay.get_digital_zoom())
 
 	if not (bullet_time_active and _spectator_cam != null and _spectator_cam.current):
 		return
@@ -169,7 +174,11 @@ func _process(_delta: float) -> void:
 		else Vector3(0, 0, 1))
 	var cam_pos: Vector3 = _tracked_bullet.global_position + back_dir * 0.8
 	_spectator_cam.global_position = cam_pos
-	_spectator_cam.look_at(_tracked_bullet.global_position, Vector3.UP)
+	# Use FORWARD as up-vector fallback when the look direction is nearly vertical,
+	# otherwise look_at degenerates and the camera snaps erratically.
+	var look_dir: Vector3 = (_tracked_bullet.global_position - cam_pos).normalized()
+	var cam_up:   Vector3 = Vector3.FORWARD if absf(look_dir.dot(Vector3.UP)) > 0.95 else Vector3.UP
+	_spectator_cam.look_at(_tracked_bullet.global_position, cam_up)
 
 func _unhandled_input(event: InputEvent) -> void:
 	# Lock player look when spectator camera is active in bullet time
@@ -269,15 +278,23 @@ func _draw_scope_reticle(ctrl: Control) -> void:
 	if not scope_overlay: return
 	var vp_size := Vector2(ctrl.get_viewport().size)
 	var center  := vp_size * 0.5
-	var fov_rad := deg_to_rad(maxf(1.0, 61.5 / float(scope_overlay.current_zoom)))
-	var ppm     := (vp_size.y * 0.5) * 0.001 / tan(fov_rad * 0.5)
-	var max_r   := vp_size.y * 0.47   # clip marks to viewport
+
+	# dz: digital zoom factor from scope_overlay.
+	# The shader crops the SubViewport texture by dz, magnifying everything in it.
+	# Pre-dividing all pixel offsets by dz cancels that magnification so marks
+	# appear at a constant disc-pixel position regardless of zoom level (SFP scope).
+	var dz: float = float(scope_overlay.get_digital_zoom())
+
+	# Fixed ppm at 16× base zoom — marks do not scale with magnification.
+	# (61.5/32.0 = half the FOV at 16×; ppm / dz compensates for digital crop.)
+	var ppm:   float = (vp_size.y * 0.5) * 0.001 / tan(deg_to_rad(61.5 / 32.0)) / dz
+	var max_r: float = vp_size.y * 0.44 / dz   # disc boundary in SubViewport px
 
 	var col   := Color(0.06, 0.65, 0.06, 0.92)
 	var thin  := 1.5
 	var thick := 2.5
-	var arm   := minf(ppm * 10.0, max_r)
-	var gap   := ppm * 1.5
+	var arm:  float = max_r * 0.90   # crosshair extends to 90 % of disc radius
+	var gap:  float = ppm * 1.5      # centre gap scales with MIL mark spacing
 
 	# Crosshair arms
 	ctrl.draw_line(center + Vector2(-arm, 0), center + Vector2(-gap, 0), col, thin)
@@ -285,37 +302,39 @@ func _draw_scope_reticle(ctrl: Control) -> void:
 	ctrl.draw_line(center + Vector2(0, -arm), center + Vector2(0, -gap), col, thin)
 	ctrl.draw_line(center + Vector2(0,  gap), center + Vector2(0,  arm), col, thin)
 
-	# MIL hashes (±10 MIL, clipped to viewport)
+	# MIL hashes (±10 MIL, clipped to disc boundary)
 	for mil in range(-10, 11):
 		if mil == 0: continue
-		var px  := float(mil) * ppm
+		var px:  float = float(mil) * ppm
 		if absf(px) > max_r: continue
 		var big := (mil % 5 == 0)
-		var hl  := ppm * (0.6 if big else 0.3)
+		var hl:  float = ppm * (0.6 if big else 0.3)
 		var lw  := thick if big else thin
 		ctrl.draw_line(center + Vector2(px, -hl), center + Vector2(px,  hl), col, lw)
 		ctrl.draw_line(center + Vector2(-hl, px), center + Vector2( hl, px), col, lw)
 
 	# MIL numbers at ±5, ±10
+	var fnt := int(maxf(10, 36.0 / dz))
 	for mil in [-10, -5, 5, 10]:
-		var px := float(mil) * ppm
-		if absf(px) > max_r * 0.9: continue
+		var px: float = float(mil) * ppm
+		if absf(px) > max_r * 0.88: continue
 		ctrl.draw_string(ThemeDB.fallback_font,
-			center + Vector2(px - 10, -ppm * 1.0),
-			str(abs(mil)), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, col)
+			center + Vector2(px - 8.0 / dz, -ppm * 1.2),
+			str(abs(mil)), HORIZONTAL_ALIGNMENT_LEFT, -1, fnt, col)
 
 	# Centre dot
 	ctrl.draw_circle(center, 2.5, col)
 
-	# HUD text: elevation, windage, zoom
+	# Status text — fixed disc-pixel offsets divided by dz → constant on-screen position
 	var tc := Color(0.85, 0.90, 0.85, 0.85)
 	ctrl.draw_string(ThemeDB.fallback_font,
-		center + Vector2(-65, vp_size.y * 0.40),
+		center + Vector2(-50.0, 340.0) / dz,
 		"%.1f UP  %.1f R" % [scope_overlay.elev_mil, scope_overlay.wind_mil],
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 17, tc)
+		HORIZONTAL_ALIGNMENT_LEFT, -1, int(maxf(10, 44.0 / dz)), tc)
 	ctrl.draw_string(ThemeDB.fallback_font,
-		Vector2(8, 8), "%dx" % int(scope_overlay.current_zoom),
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 24, tc)
+		center + Vector2(-300.0, -350.0) / dz,
+		"%dx" % int(scope_overlay.current_zoom),
+		HORIZONTAL_ALIGNMENT_LEFT, -1, int(maxf(12, 56.0 / dz)), tc)
 
 # ── bullet time ───────────────────────────────────────────────
 func _set_bullet_time(active: bool) -> void:
@@ -458,11 +477,16 @@ func _on_bullet_hit(pos: Vector3, vel: Vector3, tof: float,
 		"mach_impact": speed / Ballistics.speed_of_sound(temp_c),
 	}
 
+	if collider and collider.is_in_group("targets"):
+		var hit_result: Dictionary = collider.register_hit(pos, vel, tof, mass_gr)
+		data["zone"]       = hit_result.get("zone", "")
+		data["zone_pts"]   = hit_result.get("zone_pts", 0)
+		data["range_mult"] = hit_result.get("range_mult", 1)
+		data["score"]      = hit_result.get("score", 0)
+		total_score       += hit_result.get("score", 0) as int
+
 	if hud:
 		hud.show_shot_result(data)
-
-	if collider and collider.is_in_group("targets"):
-		collider.register_hit(pos, vel, tof, mass_gr)
 
 	# Auto-exit bullet time when bullet hits
 	if bullet_time_active:
@@ -478,4 +502,5 @@ func get_ballistics_state() -> Dictionary:
 		"bc_g7":        current_cart.get("bc_g7", 0.0),
 		"latitude_deg": latitude_deg,
 		"rho":          rho,
+		"total_score":  total_score,
 	}

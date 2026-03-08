@@ -232,6 +232,7 @@ func _setup_target_markers() -> void:
 	_target_markers.camera        = _player.camera
 	_target_markers.targets       = _targets
 	_target_markers.scope_overlay = _scope
+	_target_markers.player        = _player
 
 # ═══════════════════════════════════════════════════════════════
 # WIND FLAGS

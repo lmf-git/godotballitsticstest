@@ -331,15 +331,30 @@ func set_scope_viewport(vp: SubViewport) -> void:
 		st.set_uv(Vector2(cos(a1)*0.5+0.5,-sin(a1)*0.5+0.5)); st.set_normal(Vector3(0,0,1)); st.add_vertex(Vector3(cos(a1)*R,sin(a1)*R,0))
 	_scope_lens.mesh = st.commit()
 
-	var mat                   := StandardMaterial3D.new()
-	mat.shading_mode          = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_texture        = vp.get_texture()
-	mat.cull_mode             = BaseMaterial3D.CULL_DISABLED
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled;
+uniform sampler2D scope_texture : source_color;
+uniform float digital_zoom : hint_range(1.0, 20.0) = 1.0;
+void fragment() {
+    vec2 uv = (UV - 0.5) / digital_zoom + 0.5;
+    ALBEDO = texture(scope_texture, uv).rgb;
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("scope_texture", vp.get_texture())
+	mat.set_shader_parameter("digital_zoom", 1.0)
 	_scope_lens.material_override = mat
 	_root.add_child(_scope_lens)
 	# XY-plane disc, +Z normal already faces player — no X rotation needed.
 	_scope_lens.position = Vector3(0.0, 0.10, 0.116)
 	_scope_lens.visible  = false   # shown only when aiming
+
+func set_digital_zoom(dz: float) -> void:
+	if _scope_lens and _scope_lens.material_override is ShaderMaterial:
+		(_scope_lens.material_override as ShaderMaterial).set_shader_parameter("digital_zoom", dz)
 
 # ── mesh helpers ──────────────────────────────────────────────
 func _box(size: Vector3, color: Color) -> MeshInstance3D:

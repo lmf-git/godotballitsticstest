@@ -11,7 +11,7 @@ var scope_viewport: SubViewport = null
 # ── state ─────────────────────────────────────────────────────
 var is_aiming: bool = false
 
-const ZOOM_LEVELS := [8.0, 16.0, 32.0, 48.0, 72.0, 100.0]
+const ZOOM_LEVELS := [16.0, 32.0, 64.0, 96.0, 144.0, 200.0]
 var zoom_index: int = 0
 var current_zoom: float:
 	get: return float(ZOOM_LEVELS[zoom_index])
@@ -44,6 +44,11 @@ func click_elevation(clicks: int) -> void:
 
 func click_windage(clicks: int) -> void:
 	wind_mil = clampf(wind_mil + float(clicks) * CLICK_MIL, -30.0, 30.0)
+
+func get_digital_zoom() -> float:
+	# Godot Camera3D minimum FOV is 1°, achieved at 61.5× optical zoom.
+	# For zoom beyond that, we crop the rendered texture (digital zoom).
+	return current_zoom / minf(current_zoom, 61.5)
 
 func _zoom_fov() -> float:
 	# disc radius 0.050 m at 0.084 m from camera → angular diameter ≈ 61.5°
